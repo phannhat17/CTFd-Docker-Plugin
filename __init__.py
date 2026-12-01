@@ -129,13 +129,14 @@ class ContainerChallengeType(BaseChallenge):
         Raises:
             ValueError: when a value cannot be coerced.
         """
-        # Flag pattern is submitted as a single human friendly field; expand it
-        # first so explicit flag_mode/prefix/suffix values win if both are sent.
+        # The human-readable flag_pattern is the source of truth. Parse it and
+        # overwrite any hidden flag_* fields the form also submitted, so a
+        # stale/default flag_suffix of "}" cannot survive an update.
         pattern = data.get('flag_pattern')
         if pattern is not None:
             parsed = parse_flag_pattern(pattern)
             for key, value in parsed.items():
-                data.setdefault(key, value)
+                data[key] = value
 
         for key, raw_value in data.items():
             if key in UI_ONLY_FIELDS:
@@ -146,7 +147,16 @@ class ContainerChallengeType(BaseChallenge):
             value = _coerce(target, raw_value)
             if value is None and not creating:
                 # Empty input on update means "leave as is" (matches CTFd).
-                continue
+                # Exception: flag_prefix / flag_suffix must be allowed to be
+                # cleared. Otherwise a static flag keeps the column default "}"
+                # and the next page load appends it, producing "flag}}".
+                if target not in ('flag_prefix', 'flag_suffix'):
+                    continue
+                value = ''
+            elif value is None and target in ('flag_prefix', 'flag_suffix'):
+                # On create, store '' rather than None so the DB default "}"
+                # cannot reappear later.
+                value = ''
             setattr(challenge, target, value)
 
         # internal_port always mirrors the first entry of internal_ports
